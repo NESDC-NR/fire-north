@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: '17,47 * * * *'   # ทุก 30 นาที (นาทีที่ 17 และ 47 เลี่ยงช่วงคิวแน่นต้นชั่วโมง)
     - cron: '50 16 * * *'     # 23:50 น. เวลาไทย: บันทึกคลังจุดความร้อนรายวัน
+    - cron: '23 3 1 * *'      # 10:23 น. วันที่ 1 ทุกเดือน: commit กันหลับ (GitHub หยุดงานตั้งเวลาถ้าไม่มีความเคลื่อนไหว 60 วัน)
   workflow_dispatch:          # กดรันเองได้ที่แท็บ Actions
   push:
     branches: [main]
@@ -44,11 +45,5 @@ jobs:
           git add data/archive
           git diff --cached --quiet || (git commit -m "คลังจุดความร้อน $(date -u +%F)" && git push)
 
-      - uses: actions/configure-pages@v5
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: '.'
-
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: กันหลับรายเดือน (commit ไฟล์บันทึกเวลา)
+  
