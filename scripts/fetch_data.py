@@ -65,6 +65,39 @@ def fetch_firms(key):
     return pts, bad
 
 
+PUBLIC = {
+    "VIIRS_SNPP": "suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2",
+    "VIIRS_NOAA20": "noaa-20-viirs-c2/csv/J1_VIIRS_C2",
+    "VIIRS_NOAA21": "noaa-21-viirs-c2/csv/J2_VIIRS_C2",
+    "MODIS": "modis-c6.1/csv/MODIS_C6_1",
+}
+
+
+def fetch_public():
+    """สำรอง: ไฟล์สาธารณะ FIRMS ภูมิภาคเอเชียตะวันออกเฉียงใต้ 7 วัน (ไม่ต้องใช้ key)"""
+    pts, bad = [], []
+    for s, p in PUBLIC.items():
+        url = f"https://firms.modaps.eosdis.nasa.gov/data/active_fire/{p}_SouthEast_Asia_7d.csv"
+        try:
+            txt = get(url, timeout=120).decode("utf-8", "replace")
+            n = 0
+            for row in csv.DictReader(io.StringIO(txt)):
+                lat, lon = float(row["latitude"]), float(row["longitude"])
+                if not in_box(lat, lon):
+                    continue
+                n += 1
+                pts.append([
+                    round(lat, 5), round(lon, 5), row.get("acq_date", ""),
+                    row.get("acq_time", "").zfill(4), round(float(row.get("frp") or 0), 1),
+                    row.get("confidence", ""), row.get("daynight", ""), s,
+                ])
+            print(f"public {s}: {n} จุดในกรอบภาคเหนือ")
+        except Exception as e:  # noqa: BLE001
+            bad.append(f"{s}(public): {e}")
+            print("WARN public", s, e, file=sys.stderr)
+    return pts, bad
+
+
 def fetch_air4thai():
     for u in AIR4THAI:
         try:
@@ -119,16 +152,25 @@ def write_archive(pts):
 def main():
     os.makedirs(OUT, exist_ok=True)
     key = os.environ.get("FIRMS_KEY", "").strip()
-    if not key:
-        sys.exit("ไม่พบ FIRMS_KEY — ตั้งใน Settings > Secrets and variables > Actions")
-    pts, bad = fetch_firms(key)
-    if not pts and len(bad) == len(SOURCES):
-        sys.exit("ดึง FIRMS ไม่ได้ทุกดาวเทียม: " + " | ".join(bad))
+    pts, bad, src = [], [], ""
+    if key:
+        pts, bad = fetch_firms(key)
+        src = "FIRMS API"
+        if bad:
+            print("FIRMS API มีปัญหา:", " | ".join(bad), file=sys.stderr)
+    else:
+        print("ไม่พบ FIRMS_KEY — ใช้ไฟล์สาธารณะแทน", file=sys.stderr)
+    if not key or len(bad) == len(SOURCES):
+        pts, bad2 = fetch_public()
+        src = "FIRMS public files"
+        if not pts and len(bad2) == len(PUBLIC):
+            sys.exit("ดึง FIRMS ไม่ได้ทั้ง API และไฟล์สาธารณะ: " + " | ".join(bad + bad2))
+        bad = bad2
     now = datetime.now(timezone.utc).isoformat()
     with open(os.path.join(OUT, "hotspots.json"), "w", encoding="utf-8") as f:
-        json.dump({"updated": now, "days": DAYS, "bbox": BBOX, "bad": bad, "pts": pts}, f,
+        json.dump({"updated": now, "days": DAYS, "bbox": BBOX, "source": src, "bad": bad, "pts": pts}, f,
                   ensure_ascii=False, separators=(",", ":"))
-    print(f"hotspots: {len(pts)} จุด (ล้มเหลว {len(bad)} แหล่ง)")
+    print(f"hotspots: {len(pts)} จุด จาก {src} (ล้มเหลว {len(bad)} แหล่ง)")
     a = fetch_air4thai()
     if a:
         with open(os.path.join(OUT, "air4thai.json"), "w", encoding="utf-8") as f:
