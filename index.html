@@ -136,7 +136,7 @@ dialog input{width:100%;font-size:16px}
   </div>
 
   <div class="pane on" id="p-area">
-    <div id="areaBox"><h2>ภาพรวม 17 จังหวัด</h2><p class="note">คลิกตำบล อำเภอ หรือจังหวัดบนแผนที่ เพื่อดูจุดความร้อน สัดส่วนที่อยู่ในป่าสงวนฯ หมู่บ้านที่มีจุดความร้อนใกล้ PM2.5 ประมาณการ และแนวโน้ม 5 วัน</p></div>
+    <div id="areaBox"><h2 id="ovT">ภาพรวม 17 จังหวัด</h2><p class="note">คลิกตำบล อำเภอ หรือจังหวัดบนแผนที่ เพื่อดูจุดความร้อน สัดส่วนที่อยู่ในป่าสงวนฯ หมู่บ้านที่มีจุดความร้อนใกล้ PM2.5 ประมาณการ และแนวโน้ม 5 วัน</p></div>
     <div class="status" id="status"></div>
   </div>
 
@@ -293,7 +293,10 @@ const smoke=L.tileLayer(`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIR
 map.createPane('choro').style.zIndex=410;const rp=map.createPane('relief');rp.style.zIndex=415;rp.style.mixBlendMode='multiply';rp.style.pointerEvents='none';
 const hill=L.tileLayer('https://services.arcgisonline.com/arcgis/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',{pane:'relief',attribution:'Esri World Hillshade',maxNativeZoom:16,maxZoom:19,opacity:0.55});map.createPane('nrf').style.zIndex=420;map.createPane('pts').style.zIndex=450;map.createPane('top').style.zIndex=460;
 const world=[[-90,-180],[-90,180],[90,180],[90,-180]];
-L.polygon([world,...PV.features.flatMap(f=>f.geometry.coordinates.map(p=>p[0].map(([x,y])=>[y,x])))],{stroke:false,fillColor:'#fff',fillOpacity:0.5,interactive:false,pane:'choro'}).addTo(map);
+map.createPane('mask').style.zIndex=445;map.getPane('mask').style.pointerEvents='none';
+let maskLayer=null;
+function setMask(){if(maskLayer)map.removeLayer(maskLayer);const fs=PV.features.filter(f=>!S.pf||f.properties.P_NAME_T===S.pf);
+  maskLayer=L.polygon([world,...fs.flatMap(f=>f.geometry.coordinates.map(p=>p[0].map(([x,y])=>[y,x])))],{stroke:false,fillColor:'#fff',fillOpacity:S.pf?0.82:0.5,interactive:false,pane:'mask'}).addTo(map);}
 map.createPane('riv').style.zIndex=418;map.getPane('riv').style.pointerEvents='none';
 const rivLayer=L.geoJSON(RV,{pane:'riv',interactive:false,style:f=>f.properties.main?{color:'#1764ab',weight:2.8,opacity:0.95}:{color:'#3d8bd0',weight:1.3,opacity:0.85}}).addTo(map);
 
@@ -312,14 +315,16 @@ const amLine=L.geoJSON(AM,{pane:'bnd',interactive:false,style:{color:'#4a3428',w
 const pvLine=L.geoJSON(PV,{pane:'bnd',interactive:false,style:{color:'#2a1a12',weight:2.6,opacity:0.95,fill:false}});
 const PVN=PV.features.map(f=>{const c=L.geoJSON(f).getBounds().getCenter();const p=f.properties.P_NAME_T;const fix={'เชียงใหม่':[18.95,98.62],'ตาก':[16.9,98.75],'แม่ฮ่องสอน':[18.95,98.0],'เพชรบูรณ์':[16.3,101.1],'กำแพงเพชร':[16.35,99.4]}[p];return {n:p,ll:fix||[c.lat,c.lng]};});
 const bndGroup=L.layerGroup([pvLine]).addTo(map);
-function bndUpdate(){bndGroup.clearLayers();if(!$('lBnd').checked)return;if(S.level==='tambon')bndGroup.addLayer(amLine);bndGroup.addLayer(pvLine);placeLabels();}
+function bndUpdate(){bndGroup.clearLayers();const vis=f=>!S.pf||f.properties.P_NAME_T===S.pf;amLine.eachLayer(l=>l.setStyle({opacity:vis(l.feature)?0.7:0}));pvLine.eachLayer(l=>l.setStyle({opacity:vis(l.feature)?0.95:0}));if(!$('lBnd').checked)return;if(S.level==='tambon')bndGroup.addLayer(amLine);bndGroup.addLayer(pvLine);placeLabels();}
 
+const NRP=NR.features.map(f=>{const set=new Set();f.geometry.coordinates.forEach(p=>{const r=p[0],st=Math.max(1,Math.floor(r.length/40));for(let i=0;i<r.length;i+=st){const t=findT(r[i][0],r[i][1]);if(t>=0)set.add(T[t].p);}});return set;});
+function nrfFilter(){nrfLayer.eachLayer(l=>{const k=NR.features.indexOf(l.feature);const on=!S.pf||NRP[k].has(S.pf);l.setStyle({opacity:on?1:0,fillOpacity:on?0.06:0});});}
 const nrfLayer=L.geoJSON(NR,{pane:'nrf',renderer:rnd,interactive:false,style:{color:'#1f7a3a',weight:1,dashArray:'3 3',fill:true,fillColor:'#1f7a3a',fillOpacity:0.06}}).addTo(map);
 const hotLayer=L.layerGroup().addTo(map),pmLayer=L.layerGroup().addTo(map),windLayer=L.layerGroup().addTo(map),vilLayer=L.layerGroup(),lblLayer=L.layerGroup().addTo(map),selLayer=L.layerGroup().addTo(map);
 
 // ชั้นระบายสี 3 ระดับ
 const lev={};
-function mkLevel(fc,keyf){return L.geoJSON(fc,{pane:'choro',renderer:rnd,style:{color:'#6b5547',weight:0.5,fillOpacity:0.62},onEachFeature:(f,l)=>{l._key=keyf(f.properties);l.on('click',()=>select(S.level,l._key));l.on('mouseover',()=>{l.setStyle({weight:2,color:'#111'});});l.on('mouseout',()=>restyle(l));}});}
+function mkLevel(fc,keyf){return L.geoJSON(fc,{pane:'choro',renderer:rnd,style:{color:'#6b5547',weight:0.5,fillOpacity:0.62},onEachFeature:(f,l)=>{l._key=keyf(f.properties);l.on('click',()=>{if(inFilter(S.level,l._key))select(S.level,l._key);});l.on('mouseover',()=>{if(inFilter(S.level,l._key))l.setStyle({weight:2,color:'#111'});});l.on('mouseout',()=>restyle(l));}});}
 lev.tambon=mkLevel(TB,p=>p.id);
 lev.amphoe=mkLevel(AM,p=>p.P_NAME_T+'|'+p.A_NAME_T);
 lev.prov=mkLevel(PV,p=>p.P_NAME_T);
@@ -372,10 +377,12 @@ function colorFor(L2,a){
 }
 function inFilter(L2,key){if(!S.pf)return true;const p=L2==='tambon'?T[key].p:L2==='amphoe'?key.split('|')[0]:key;return p===S.pf;}
 function restyle(l){const a=AGG[S.level][l._key];if(!a)return;const sel=S.sel&&S.sel[0]===S.level&&S.sel[1]===l._key;const on=inFilter(S.level,l._key);
-  const zero=S.metric!=='pm'&&!isWx(S.metric)&&!val(a);l.setStyle({fillColor:colorFor(S.level,a),fillOpacity:on?(zero?0.06:S.op):0.04,color:sel?'#111':'#6b5547',weight:sel?3:(S.level==='tambon'?0.5:1)});}
+  if(!on){l.setStyle({fillOpacity:0,opacity:0,weight:0});return;}
+  const zero=S.metric!=='pm'&&!isWx(S.metric)&&!val(a);l.setStyle({fillColor:colorFor(S.level,a),fillOpacity:zero?0.06:S.op,opacity:1,color:sel?'#111':'#6b5547',weight:sel?3:(S.level==='tambon'?0.5:1)});}
 function areaName(L2,key){if(L2==='tambon'){const x=T[key];return `ต.${x.t} อ.${x.a} จ.${x.p}`;}if(L2==='amphoe'){const [p,a]=key.split('|');return `อ.${a} จ.${p}`;}return `จ.${key}`;}
 function paint(){
   lev[S.level].eachLayer(l=>{restyle(l);const a=AGG[S.level][l._key];
+    if(!inFilter(S.level,l._key)){l.unbindTooltip();return;}
     l.bindTooltip(`<b>${esc(areaName(S.level,l._key))}</b><br>จุดความร้อน ${a.hot} (ในป่าสงวนฯ ${a.nrf})<br>หมู่บ้านใกล้จุด ≤${S.rad} กม.: ${a.vill}<br>PM2.5 ${S.hi>S.h0?'พยากรณ์':'ประมาณ'} ${fmt(a.pm,1)} µg/m³${a.tmp!=null?`<br>${fmt(a.tmp,1)}°C · RH ${fmt(a.rh,0)}% · ลม ${fmt(a.wsp,0)} กม./ชม. · ฝน 24 ชม. ${fmt(a.r24,1)} มม.<br>ดัชนี Angström ${fmt(a.fwi,1)}`:''}`,{sticky:true,direction:'top'});});
   drawLegend();drawHot();drawVillages();rankTable();villTable();kpis();if(S.sel)showArea();labels();
 }
@@ -454,11 +461,21 @@ function estimatePM(useObs=true){
     if(m==null){let s2=0,w2=0;for(const o of obs){const d=Math.max(2,km(x.cy,x.cx,o.lat,o.lon));const w=1/(d*d);s2+=w*o.pm;w2+=w;}x.pm=w2?s2/w2:null;}
     else x.pm=Math.max(0,m+bs/ws);});
 }
-function drawStations(){pmLayer.clearLayers();S.st.forEach(s=>{if(findT(s.lon,s.lat)<0&&!s.model)return;
-  L.circleMarker([s.lat,s.lon],{pane:'top',radius:10,color:'#222',weight:1.2,fillColor:pmCol(s.pm),fillOpacity:0.95}).bindTooltip(s.pm==null?'–':String(Math.round(s.pm)),{permanent:true,direction:'center',className:'pmlbl'}).bindPopup('')
-   .bindPopup(`<b>${esc(s.name)}</b><br>${esc(s.area)}<br>PM2.5 <b>${s.pm==null?'–':esc(s.pm.toFixed(1))}</b> µg/m³ (${esc(pmTxt(s.pm))})<br>${esc(s.time)}`).addTo(pmLayer);});}
+function drawStations(){pmLayer.clearLayers();
+  const pts=S.st.filter(s=>{const t=findT(s.lon,s.lat);return t>=0&&(!S.pf||T[t].p===S.pf);}).map(s=>({s,p:map.latLngToContainerPoint([s.lat,s.lon])}));
+  pts.sort((a,b)=>(b.s.pm??-1)-(a.s.pm??-1));const used=new Array(pts.length).fill(false),R2=26*26;
+  for(let i=0;i<pts.length;i++){if(used[i])continue;used[i]=true;const g=[pts[i]];
+    for(let j=i+1;j<pts.length;j++){if(used[j])continue;const dx=pts[j].p.x-pts[i].p.x,dy=pts[j].p.y-pts[i].p.y;if(dx*dx+dy*dy<R2){used[j]=true;g.push(pts[j]);}}
+    const top=g[0].s,la=g.reduce((a,b)=>a+b.s.lat,0)/g.length,lo=g.reduce((a,b)=>a+b.s.lon,0)/g.length,n=g.length;
+    const txt=(top.pm==null?'–':String(Math.round(top.pm)))+(n>1?`<sup style="font-size:8px">+${n-1}</sup>`:'');
+    const list=g.map(o=>`<tr><td>${esc(o.s.name)}<br><small>${esc(o.s.area)}</small></td><td style="text-align:end"><b style="color:${pmCol(o.s.pm)}">●</b> ${o.s.pm==null?'–':o.s.pm.toFixed(1)}</td></tr>`).join('');
+    L.circleMarker(n>1?[la,lo]:[top.lat,top.lon],{pane:'top',radius:n>1?12:10,color:'#222',weight:n>1?2.2:1.2,fillColor:pmCol(top.pm),fillOpacity:0.95})
+     .bindTooltip(txt,{permanent:true,direction:'center',className:'pmlbl'})
+     .bindPopup(n>1?`<b>${n} สถานีในบริเวณนี้</b> (แสดงค่าสูงสุด · ซูมเข้าเพื่อแยกสถานี)<table style="width:100%;font-size:12.5px;margin-top:4px">${list}</table><small>${esc(top.time)}</small>`:`<b>${esc(top.name)}</b><br>${esc(top.area)}<br>PM2.5 <b>${top.pm==null?'–':esc(top.pm.toFixed(1))}</b> µg/m³ (${esc(pmTxt(top.pm))})<br>${esc(top.time)}`).addTo(pmLayer);}}
+map.on('zoomend',()=>drawStations());
+
 function drawWind(){windLayer.clearLayers();const X=S.wx;if(!X)return;const hi=S.hi;
-  GPTS.forEach(([la,lo],k)=>{if(la%1&&lo%1===0&&false)return;if(![[0,0],[.3,0],[-.3,0],[0,.3],[0,-.3]].some(([a,b])=>findT(lo+b,la+a)>=0))return;const sp=X.W[k][hi],dir=X.D[k][hi];if(sp==null||dir==null)return;const len=Math.min(30,10+sp*1.4);
+  GPTS.forEach(([la,lo],k)=>{if(la%1&&lo%1===0&&false)return;if(S.pf){const t=findT(lo,la);if(t<0||T[t].p!==S.pf)return;}else if(![[0,0],[.3,0],[-.3,0],[0,.3],[0,-.3]].some(([a,b])=>findT(lo+b,la+a)>=0))return;const sp=X.W[k][hi],dir=X.D[k][hi];if(sp==null||dir==null)return;const len=Math.min(30,10+sp*1.4);
    L.marker([la,lo],{pane:'top',interactive:true,icon:L.divIcon({className:'wind',iconSize:[34,34],iconAnchor:[17,17],html:`<svg width="34" height="34" viewBox="-17 -17 34 34" style="transform:rotate(${(dir+180)%360}deg)"><line x1="0" y1="${len/2}" x2="0" y2="${-len/2}" stroke="currentColor" stroke-width="2"/><path d="M-4 ${-len/2+5} L0 ${-len/2} L4 ${-len/2+5}" fill="none" stroke="currentColor" stroke-width="2"/></svg>`})}).bindTooltip(`ลม ${sp.toFixed(0)} กม./ชม. จากทิศ ${dirTxt(dir)} (${Math.round(dir)}°)`).addTo(windLayer);});}
 const DIRS=['เหนือ','ตะวันออกเฉียงเหนือ','ตะวันออก','ตะวันออกเฉียงใต้','ใต้','ตะวันตกเฉียงใต้','ตะวันตก','ตะวันตกเฉียงเหนือ'];
 const dirTxt=d=>DIRS[Math.round(((d%360)+360)%360/45)%8];
@@ -479,8 +496,9 @@ function drawWxIcons(){wxLayer.clearLayers();const X=S.wx;if(!X||!$('lWx').check
   PVN.forEach(({n:p,ll})=>{if(S.pf&&p!==S.pf)return;if(!vb.contains(ll))return;const [la,lo]=ll,k=nearG(la,lo),t=gAt(i=>X.T[i][S.hi],la,lo),c=X.C[k][S.hi];
     const txt=p+' '+(t==null?'–':Math.round(t)+'°'),w=tw(txt,12,700)+34,pt=map.latLngToContainerPoint(ll);
     // ลองตำแหน่งกลาง แล้วขยับขึ้น/ลงถ้าชน
-    let ok=null;for(const dy of [0,-24,24,-46,46]){const b=[pt.x-w/2,pt.y+dy-12,pt.x+w/2,pt.y+dy+12];if(!boxes.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1])){ok=[dy,b];break;}}
-    if(!ok)return;boxes.push(ok[1]);const pos=map.containerPointToLatLng([pt.x,pt.y+ok[0]]);
+    const hw=w/2+6,C=[[0,0],[0,-27],[0,27],[hw,0],[-hw,0],[hw*0.8,-27],[-hw*0.8,-27],[hw*0.8,27],[-hw*0.8,27],[0,-54],[0,54],[hw*1.6,0],[-hw*1.6,0],[hw,-54],[-hw,-54],[hw,54],[-hw,54]];
+    let ok=null;for(const [dx,dy] of C){const b=[pt.x+dx-w/2,pt.y+dy-12,pt.x+dx+w/2,pt.y+dy+12];if(!boxes.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1])){ok=[dx,dy,b];break;}}
+    if(!ok)return;boxes.push(ok[2]);const pos=map.containerPointToLatLng([pt.x+ok[0],pt.y+ok[1]]);
     L.marker(pos,{pane:'top',icon:L.divIcon({className:'wxm',iconSize:[0,0],html:`<div>${wxIcon(c,20,night)}<span style="font-weight:600">${esc(p)}</span> ${t==null?'–':Math.round(t)+'°'}</div>`})}).bindTooltip(`<b>จ.${esc(p)}</b> (กลางจังหวัด)<br>${esc(WXT(c))} · ${fmt(t,1)}°C · RH ${fmt(gAt(i=>X.H[i][S.hi],la,lo),0)}% · ลม ${fmt(gAt(i=>X.W[i][S.hi],la,lo),0)} กม./ชม.<br>${esc(fhLabel())}`).addTo(wxLayer);});}
 
 
@@ -573,8 +591,9 @@ function placeLabels(){
   const add=(t,ll,pr,cls,px,wt,rot=0,pre='',ls=0)=>{if(vb.contains(ll))C.push({t,ll,pr,cls,px,wt,rot,pre,ls});};
   const inPf=p=>!S.pf||p===S.pf;
   if($('lBnd').checked&&z<10&&!(S.wx&&$('lWx').checked))PVN.forEach(p=>add(p.n,p.ll,100,'pvlbl',z<8?13:14,700));
-  if($('lGeo').checked)GEOL.forEach(([n,la,lo,a,rng])=>{if(rng){if(z<10)add(n,[la,lo],70,'glbl',13,700,a,'',0.12);}else add(n,[la,lo],80,'plbl',11,600,0,'▲ ');});
-  if($('lRiv').checked)RVL.forEach(r=>{let a=r.a;if(a>90)a-=180;if(a<-90)a+=180;if(r.main)add(r.nm,r.p,60,'rlbl',12,600,a);else if(z>=9)add(r.nm,r.p,30,'rlbl',10.5,600,a);});
+  const inP=(la,lo)=>{if(!S.pf)return true;const t=findT(lo,la);return t>=0&&T[t].p===S.pf;};
+  if($('lGeo').checked)GEOL.forEach(([n,la,lo,a,rng])=>{if(!inP(la,lo))return;if(rng){if(z<10)add(n,[la,lo],70,'glbl',13,700,a,'',0.12);}else add(n,[la,lo],80,'plbl',11,600,0,'▲ ');});
+  if($('lRiv').checked)RVL.forEach(r=>{if(!inP(r.p[0],r.p[1]))return;let a=r.a;if(a>90)a-=180;if(a<-90)a+=180;if(r.main)add(r.nm,r.p,60,'rlbl',12,600,a);else if(z>=9)add(r.nm,r.p,30,'rlbl',10.5,600,a);});
   if($('lLbl').checked){
     if(S.level==='amphoe'&&z>=8.25)AMC.forEach(a=>{if(inPf(a.p))add('อ.'+a.n,a.ll,50,'tlbl',11,600);});
     if(S.level==='tambon'&&z>=10)T.forEach(x=>{if(inPf(x.p))add(x.t,[x.cy,x.cx],40,'tlbl',10.5,600);});
@@ -660,7 +679,7 @@ seg('hcol',v=>{S.hcol=v;drawHot();drawLegend();});
 function hrsText(){$('hrsT').textContent=S.hrs>=48?`${(S.hrs/24).toFixed(S.hrs%24?1:0)} วัน`:`${S.hrs} ชม.`;}
 let ht;$('hrs').oninput=e=>{S.hrs=+e.target.value;S.hrsFull=S.hrs===+e.target.max;hrsText();clearTimeout(ht);ht=setTimeout(()=>{aggregate();paint();},150);};
 $('metric').onchange=e=>{S.metric=e.target.value;paint();};
-$('pf').onchange=e=>{S.pf=e.target.value;if(S.pf){const l=layerOf('prov',S.pf);if(l)map.flyToBounds(l.getBounds(),{padding:[20,20],duration:0.6});}else map.flyToBounds([[15.05,97.4],[20.45,101.7]],{duration:0.6});paint();share();};
+$('pf').onchange=e=>{S.pf=e.target.value;if($('ovT'))$('ovT').textContent=S.pf?`ภาพรวม จ.${S.pf}`:'ภาพรวม 17 จังหวัด';if(S.sel&&!inFilter(S.sel[0],S.sel[1])){S.sel=null;selLayer.clearLayers();}setMask();bndUpdate();nrfFilter();drawStations();drawWind();drawWxIcons();if(S.pf){const l=layerOf('prov',S.pf);if(l)map.flyToBounds(l.getBounds(),{padding:[20,20],duration:0.6});}else map.flyToBounds([[15.05,97.4],[20.45,101.7]],{duration:0.6});paint();share();};
 $('refresh').onclick=refresh;
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
 function tab(t){document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));}
@@ -686,7 +705,7 @@ const sb=store.get('base');if(sb&&bases[sb]){$('base').value=sb;map.removeLayer(
 const qp=new URLSearchParams(location.search);
 if(qp.get('prov')&&PROVS.includes(qp.get('prov'))){S.pf=qp.get('prov');$('pf').value=S.pf;}
 if(['tambon','amphoe','prov'].includes(qp.get('level')))setLevel(qp.get('level'));
-aggregate();bndUpdate();paint();share();
+setMask();nrfFilter();aggregate();bndUpdate();paint();share();
 if(S.pf){const l=layerOf('prov',S.pf);if(l)map.fitBounds(l.getBounds(),{padding:[20,20]});}
 refresh().then(()=>{const ar=qp.get('area');if(ar){if(S.level==='tambon'){const [p,a,t]=ar.split('|');const x=T.find(x=>x.p===p&&x.a===a&&x.t===t);if(x)select('tambon',x.id);}else if(AGG[S.level][ar])select(S.level,ar);}
   });
