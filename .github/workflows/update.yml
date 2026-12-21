@@ -46,4 +46,19 @@ jobs:
           git diff --cached --quiet || (git commit -m "คลังจุดความร้อน $(date -u +%F)" && git push)
 
       - name: กันหลับรายเดือน (commit ไฟล์บันทึกเวลา)
-  
+        if: github.event.schedule == '23 3 1 * *'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > data/keepalive.txt
+          git add data/keepalive.txt
+          git commit -m "กันหลับรายเดือน $(date -u +%F)" && git push
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: '.'
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
